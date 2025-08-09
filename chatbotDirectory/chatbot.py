@@ -8,16 +8,6 @@ from loding.vector_db_upload import index, openai_client, get_embedding
 
 
 
-def test_pinecone_connection(index):
-    try:
-        # 인덱스 이름 조회 (존재 여부 확인)
-        index_stats = index.describe_index_stats()
-        print("[Pinecone 연결 성공] 인덱스 상태:", index_stats)
-        return True
-    except Exception as e:
-        print("[Pinecone 연결 실패]", e)
-        return False
-     
 
 class ChatbotStream:
 
@@ -277,7 +267,6 @@ def get_response_from_db_only(self, user_question: str):
 
 if __name__ == "__main__":
     
-    test_pinecone_connection(index)
 
 
 
