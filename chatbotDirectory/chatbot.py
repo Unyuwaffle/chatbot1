@@ -5,7 +5,8 @@ from chatbotDirectory.common import model, makeup_response, client
 from chatbotDirectory.functioncalling import FunctionCalling, tools
 from loding.mongodbConnect import client as mongo_client, collection
 from loding.vector_db_upload import index, openai_client, get_embedding 
-
+from bson import ObjectId
+from bson import ObjectId, errors
 
 
 
@@ -200,47 +201,84 @@ class ChatbotStream:
     def is_question_about_regulation(self, question: str) -> bool:
         
         # 간단 예시: 키워드 포함 여부 체크 (필요 시 GPT 판단으로 확장 가능)
-        keywords = ["학사", "규정", "졸업", "수강", "성적", "장학"]
+        keywords = ["학사", "규정", "졸업", "수강", "성적", "장학", "징계"]
         return any(k in question for k in keywords)
 
 
 
-    def search_similar_chunks(self, query: str, threshold=0.2):
-        embedding = get_embedding(query)
-        query_response = index.query(
-            namespace="default",
-            top_k=10,
-            include_metadata=True,
-            vector=embedding,
-        )
-        hits = query_response.matches
-        filtered_hits = [hit for hit in hits if hit.score >= threshold]
-        return filtered_hits
+    def search_similar_chunks(self, query: str, threshold=0.1):
+       embedding = get_embedding(query)
+       namespaces = ["law_articles", "appendix_tables"]
+
+       all_hits = []
+       all_chunk_ids = []
+
+       for ns in namespaces:
+           query_response = index.query(
+               namespace=ns,
+               top_k=50,
+               include_metadata=True,
+               vector=embedding,
+           )
+           hits = query_response.matches
+           print(f"[DEBUG] Namespace '{ns}' 검색 결과 개수: {len(hits)}")
+
+           for h in hits:
+               all_hits.append(h)
+               meta = getattr(h, "metadata", {}) or {}
+               id_value = meta.get("id") or meta.get("ID") or meta.get("default")
+               if id_value is not None:
+                   all_chunk_ids.append(id_value)
+               print(f" - ID: {id_value}, Score: {getattr(h, 'score', 'N/A')}")
+
+       # 점수 기준 필터링
+       filtered_hits = [hit for hit in all_hits if getattr(hit, "score", 0) >= threshold]
+
+       return filtered_hits, all_chunk_ids
 
     def fetch_chunks_from_mongo(self, chunk_ids: list):
-        results = []
-        for chunk_id in chunk_ids:
-            doc = collection.find_one({"_id": chunk_id})
-            if doc:
-                results.append(doc)
-        return results
+       results = []
+       for chunk_id in chunk_ids:
+           try:
+               if isinstance(chunk_id, str) and len(chunk_id) == 24:
+                chunk_id_obj = ObjectId(chunk_id)
+               else:
+                   chunk_id_obj = chunk_id
+           except errors.InvalidId as e:
+               print(f"[WARN] ObjectId 변환 실패: {chunk_id} ({e})")
+               chunk_id_obj = chunk_id
+
+           doc = collection.find_one({"_id": chunk_id_obj})
+           if doc:
+               results.append(doc)
+               print(f"[OK] MongoDB에서 chunk_id={chunk_id} 조회 성공")
+           else:
+               print(f"[MISS] MongoDB에서 chunk_id={chunk_id} 조회 실패")
+       return results
 
     def prepare_rag_context(self, user_question: str):
-        if not self.is_question_about_regulation(user_question):
-            return None
+       if not self.is_question_about_regulation(user_question):
+           print("[INFO] 학사 규정 관련이 아님 → RAG 검색 안 함")
+           return None
 
-        hits = self.search_similar_chunks(user_question)
-        if not hits:
-            return None
-        # chunk_ids 추출
-        chunk_ids = [hit.metadata.get("id") for hit in hits if hit.metadata.get("id")]
+       hits, chunk_ids = self.search_similar_chunks(user_question)
+       if not hits:
+           print("[INFO] Pinecone에서 유사 데이터 없음")
+           return None
 
-        if not chunk_ids:
-            return None
+       print(f"[DEBUG] 검색된 chunk_ids: {chunk_ids}")
+  
+       if not chunk_ids:
+           print("[INFO] Pinecone 결과에 id 없음")
+           return None
 
-        chunks = self.fetch_chunks_from_mongo(chunk_ids)
-        texts = [chunk.get("text", "") for chunk in chunks]
-        return "\n\n".join(texts)
+       chunks = self.fetch_chunks_from_mongo(chunk_ids)
+       if not chunks:
+           print("[INFO] MongoDB에서 매칭된 문서 없음")
+           return None
+
+       texts = [chunk.get("text", "") for chunk in chunks]
+       return "\n\n".join(texts)
         
 def get_response_from_db_only(self, user_question: str):
         rag_context = self.prepare_rag_context(user_question)

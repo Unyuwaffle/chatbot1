@@ -53,6 +53,8 @@ def upload_chunks_to_pinecone(category: str = None, batch_size: int = 100):
         id = str(uuid.uuid4())  # 고유 ID
         metadata = chunk["metadata"]  # 카테고리 등 기존 메타데이터 유지
         metadata["text_preview"] = chunk["text"][:100]  # 디버그용
+        metadata["id"] = str(chunk["_id"])  #MongoDB 문서 _id를 문자열로 넣기
+
         vectors.append({
             "id": id,
             "values": embedding,
